@@ -1,0 +1,57 @@
+export type Player = "him" | "her";
+
+export type Point = { x: number; y: number };
+
+export type Stroke = {
+  id: string;
+  color: string;
+  size: number;
+  points: Point[];
+};
+
+export type DoodleRow = {
+  id: boolean;
+  strokes: Stroke[];
+  updated_at: string;
+};
+
+export type GameState = {
+  id: boolean;
+  board: ("X" | "O" | null)[];
+  turn: Player;
+  status: "playing" | "won" | "draw";
+  winner: Player | null;
+  score: { him: number; her: number; ties: number };
+  updated_at: string;
+};
+
+type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+export type Database = {
+  public: {
+    Tables: {
+      pair_doodle: {
+        Row: { id: boolean; strokes: Json; updated_by: string | null; updated_at: string };
+        Insert: { id?: boolean; strokes?: Json; updated_by?: string | null; updated_at?: string };
+        Update: { strokes?: Json; updated_by?: string | null; updated_at?: string };
+        Relationships: [];
+      };
+      pair_game: {
+        Row: { id: boolean; board: Json; turn: string; status: string; winner: string | null; score: Json; updated_at: string };
+        Insert: { id?: boolean; board?: Json; turn?: string; status?: string; winner?: string | null; score?: Json; updated_at?: string };
+        Update: { board?: Json; turn?: string; status?: string; winner?: string | null; score?: Json; updated_at?: string };
+        Relationships: [];
+      };
+    };
+    Views: Record<string, never>;
+    Functions: {
+      get_my_player: { Args: Record<string, never>; Returns: string };
+      append_doodle_stroke: { Args: { p_stroke: Json }; Returns: Json };
+      save_doodle_snapshot: { Args: { p_strokes: Json }; Returns: Json };
+      make_tic_tac_toe_move: { Args: { p_cell_index: number }; Returns: Json };
+      reset_tic_tac_toe: { Args: Record<string, never>; Returns: Json };
+    };
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+};
