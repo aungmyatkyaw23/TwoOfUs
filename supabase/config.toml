@@ -1,2 +1,3 @@
 [functions.verify-pin]
-verify_jwt = true
+# PIN verification is the pre-login endpoint; it validates the PIN and applies server-side rate limits itself.
+verify_jwt = false

@@ -60,8 +60,10 @@ supabase secrets set \
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` are available to deployed Supabase Edge Functions by default. Deploy the function:
 
 ```sh
-supabase functions deploy verify-pin
+supabase functions deploy verify-pin --no-verify-jwt
 ```
+
+The PIN endpoint is called before a Supabase user session exists, so it does not require a gateway JWT. The function validates each PIN server-side, limits guesses to five per 15-minute window per client, and uses the service-role key only inside the Edge Function.
 
 For local development, set `APP_ORIGIN='http://localhost:5173'` in the function secrets. For production, set it to the exact Vercel origin (scheme and hostname, no trailing slash). Update it if your production hostname changes.
 
