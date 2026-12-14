@@ -64,6 +64,10 @@ Deno.serve(async (request) => {
 
   const authClient = createClient(supabaseUrl, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: authData, error: authError } = await authClient.auth.signInWithPassword({ email, password });
+  if (authError) {
+    console.error("INTERNAL AUTH LOGIN FAILED:", authError.message);
+    console.error("AUTH STATUS:", authError.status);
+  }
   if (authError || !authData.session) return json({ error: "Couldn’t open your private session. Please try again." }, 503, origin);
 
   const admin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });

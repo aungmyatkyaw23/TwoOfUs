@@ -99,8 +99,8 @@ export default function TicTacToe() {
         <div><span>TIES</span><strong>{game?.score.ties ?? 0}</strong></div>
       </div>
       <div className={`turn-message ${game?.status !== "playing" ? "round-over" : ""}`}>{turnLabel}</div>
-      <div className="tic-board" role="grid" aria-label="Tic-tac-toe board">
-        {(game?.board ?? Array<null>(9).fill(null)).map((mark, index) => <button key={index} role="gridcell" className={`tic-cell ${mark === "X" ? "mark-x" : mark === "O" ? "mark-o" : ""}`} onClick={() => void play(index)} disabled={!game || !yourTurn || game.status !== "playing" || mark !== null || busy} aria-label={`Cell ${index + 1}${mark ? `: ${mark}` : " empty"}`}>
+      <div className="tic-board" role="group" aria-label="Tic-tac-toe board">
+        {(game?.board ?? Array<null>(9).fill(null)).map((mark, index) => <button key={index} className={`tic-cell ${mark === "X" ? "mark-x" : mark === "O" ? "mark-o" : ""}`} onClick={() => void play(index)} disabled={!game || !yourTurn || game.status !== "playing" || mark !== null || busy} aria-label={`Cell ${index + 1}${mark ? `: ${mark}` : " empty"}`}>
           {mark && <span>{mark}</span>}
         </button>)}
       </div>

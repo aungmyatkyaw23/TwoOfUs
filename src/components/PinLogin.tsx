@@ -18,7 +18,7 @@ export default function PinLogin({ onAuthenticated, onBack }: Props) {
   }
 
   async function submit() {
-    if (pin.length < 4 || !supabase || busy) return;
+    if (pin.length < 6 || !supabase || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -64,7 +64,7 @@ export default function PinLogin({ onAuthenticated, onBack }: Props) {
           ) : <span key={`empty-${index}`} />)}
         </div>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <button className="primary-button pin-submit" onClick={() => void submit()} disabled={pin.length < 4 || busy || !isSupabaseConfigured}>
+        <button className="primary-button pin-submit" onClick={() => void submit()} disabled={pin.length < 6 || busy || !isSupabaseConfigured}>
           {busy ? "Checking…" : "Unlock our space"} {!busy && <Heart size={16} fill="currentColor" />}
         </button>
         <p className="gate-private"><span /> Only our two PINs work here</p>

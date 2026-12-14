@@ -4,12 +4,13 @@ A private, mobile-first shared space for two people: a relationship counter, sha
 
 ## 1. Supabase setup
 
-Create a Supabase project and run [`supabase/migrations/202612110001_pair_app.sql`](supabase/migrations/202612110001_pair_app.sql) in the SQL Editor (or apply it with the Supabase CLI). It creates:
+Create a Supabase project and run [`supabase/migrations/202612110001_pair_app.sql`](supabase/migrations/202612110001_pair_app.sql) followed by [`supabase/migrations/202612140001_shared_bucket_list.sql`](supabase/migrations/202612140001_shared_bucket_list.sql) in the SQL Editor (or apply both with the Supabase CLI). They create:
 
 - A private schema for PIN hashes, pair member IDs, and rate limits.
 - `verify_pair_pin`, executable only by `service_role`, with a five-guess / 15-minute limit per salted address.
 - RLS-protected shared doodle and game rows, plus member-only mutation RPCs.
 - A Realtime publication entry for the small game row and private-channel authorization policies. Doodle strokes stream through Broadcast, while the saved board is loaded from Postgres on open.
+- A private, realtime `shared_bucket_items` table for bucket-list ideas and completion state.
 
 ### Create the two internal Auth identities
 
@@ -40,7 +41,7 @@ Use two distinct PINs so the app can identify which person signed in.
 
 The PIN RPC is only callable with the service-role key. Database RLS allows reads only to the two UUIDs in `pair_members`; game moves and doodle changes are validated by authenticated RPCs.
 
-In **Database → Replication**, make sure `pair_doodle` and `pair_game` are included in `supabase_realtime` (the migration adds both). In **Realtime → Settings**, disable public access so clients must use the private channels and member policies created by the migration.
+In **Database → Replication**, make sure `pair_game` is included in `supabase_realtime` (the migration adds it). In **Realtime → Settings**, disable public access so clients must use the private channels and member policies created by the migration. Doodle strokes use private Broadcast and the persisted canvas is loaded when the Doodle tab opens.
 
 ### Configure the Edge Function
 
@@ -66,7 +67,7 @@ For local development, set `APP_ORIGIN='http://localhost:5173'` in the function 
 
 ## 2. Local setup and Vercel environment
 
-Copy `.env.example` to `.env` and set the project URL and **anon/public** key from **Project Settings → API Keys**. Set the anniversary as `YYYY-MM-DD`:
+Copy `.env.example` to `.env` and set the project URL and **anon/public** key from **Project Settings → API Keys**. The included anniversary date is `2022-05-14`; it can be changed with `VITE_ANNIVERSARY_DATE=YYYY-MM-DD`:
 
 ```sh
 cp .env.example .env
@@ -75,6 +76,15 @@ npm run dev
 ```
 
 Set the same three `VITE_` variables in Vercel → Project → Settings → Environment Variables, then deploy. `VITE_ANNIVERSARY_DATE` is public configuration, not a secret. Never add the service-role key, PINs, or internal Auth passwords to Vercel’s client-side `VITE_` environment variables.
+
+## Install as an app
+
+The production build includes a web app manifest, home-screen icons, and a service worker that precaches the app shell and built JavaScript/CSS. Deploy over HTTPS (Vercel provides this by default), then:
+
+- On iPhone/iPad, open the site in Safari, tap **Share**, then **Add to Home Screen**.
+- On Android/desktop Chromium, use **Install app** from the browser menu or install icon.
+
+The app shell and screens are available offline after the first successful load. Supabase-backed sign-in, shared bucket list, doodle sync, and game sync still need an internet connection; API traffic and private data are not cached by the service worker.
 
 ## 3. Project map
 
@@ -85,8 +95,11 @@ src/
     LoveGate.tsx
     PinLogin.tsx
     RelationshipCounter.tsx
+    MonthsaryStatus.tsx
+    SharedBucketList.tsx
     DoodleBoard.tsx
     TicTacToe.tsx
+  lib/relationship.ts
   lib/supabase.ts
   types.ts
   index.css

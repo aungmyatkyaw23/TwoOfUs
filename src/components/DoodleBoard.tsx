@@ -31,7 +31,7 @@ export default function DoodleBoard() {
 
   useEffect(() => {
     const client = supabase;
-    if (!client) { setLoading(false); return; }
+    if (!client) return;
     const db = client;
     let alive = true;
 
@@ -202,13 +202,15 @@ export default function DoodleBoard() {
       </div>
       <div className="doodle-toolbar">
         <div className="color-picker" aria-label="Brush color">
-          {COLORS.map((preset) => <button key={preset} className={`color-dot ${color === preset ? "selected" : ""}`} style={{ backgroundColor: preset }} onClick={() => setColor(preset)} aria-label={`Choose ${preset} brush`} aria-pressed={color === preset} />)}
+          {COLORS.map((preset) => <button key={preset} className={`color-dot ${color === preset ? "selected" : ""}`} onClick={() => setColor(preset)} aria-label={`Choose ${preset} brush`} aria-pressed={color === preset}><span style={{ backgroundColor: preset }} /></button>)}
         </div>
         <div className="brush-sizes" aria-label="Brush size">
           {SIZES.map((preset) => <button key={preset} className={`size-button ${size === preset ? "selected" : ""}`} onClick={() => setSize(preset)} aria-label={`${preset}px brush`} aria-pressed={size === preset}><span style={{ width: preset, height: preset }} /></button>)}
         </div>
-        <button className="icon-action" onClick={undo} disabled={!strokes.length} aria-label="Undo last stroke"><RotateCcw size={17} /></button>
-        <button className="icon-action" onClick={clearBoard} disabled={!strokes.length} aria-label="Clear board"><Eraser size={17} /></button>
+        <div className="doodle-actions">
+          <button className="icon-action" onClick={undo} disabled={!strokes.length} aria-label="Undo last stroke"><RotateCcw size={17} /></button>
+          <button className="icon-action" onClick={clearBoard} disabled={!strokes.length} aria-label="Clear board"><Eraser size={17} /></button>
+        </div>
       </div>
       <div className={`canvas-wrap ${loading ? "canvas-loading" : ""}`}>
         {loading && <span className="canvas-loading-label">Opening the board…</span>}

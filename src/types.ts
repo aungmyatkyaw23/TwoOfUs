@@ -1,4 +1,17 @@
 export type Player = "him" | "her";
+export type BucketCategory = "Dates" | "Travel" | "Food" | "Cozy nights";
+
+export type BucketItem = {
+  id: string;
+  title: string;
+  category: BucketCategory;
+  target_date: string | null;
+  note: string | null;
+  is_done: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
 
 export type Point = { x: number; y: number };
 
@@ -40,6 +53,12 @@ export type Database = {
         Row: { id: boolean; board: Json; turn: string; status: string; winner: string | null; score: Json; updated_at: string };
         Insert: { id?: boolean; board?: Json; turn?: string; status?: string; winner?: string | null; score?: Json; updated_at?: string };
         Update: { board?: Json; turn?: string; status?: string; winner?: string | null; score?: Json; updated_at?: string };
+        Relationships: [];
+      };
+      shared_bucket_items: {
+        Row: BucketItem;
+        Insert: { id?: string; title: string; category?: BucketCategory; target_date?: string | null; note?: string | null; is_done?: boolean; created_by?: string; created_at?: string; updated_at?: string };
+        Update: { title?: string; category?: BucketCategory; target_date?: string | null; note?: string | null; is_done?: boolean; updated_at?: string };
         Relationships: [];
       };
     };
