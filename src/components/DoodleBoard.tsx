@@ -13,6 +13,7 @@ export default function DoodleBoard() {
   const activeStrokeRef = useRef<Stroke | null>(null);
   const activePointerRef = useRef<number | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
+  const channelReadyRef = useRef(false);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [color, setColor] = useState(COLORS[0]);
   const [size, setSize] = useState(SIZES[1]);
@@ -36,7 +37,12 @@ export default function DoodleBoard() {
     let alive = true;
 
     async function loadBoard() {
-      const { data, error } = await db.from("pair_doodle").select("strokes").eq("id", true).single();
+      const { data: initialData, error } = await db.from("pair_doodle").select("strokes").eq("id", true).maybeSingle();
+      let data = initialData;
+      if (!data && !error) {
+        const ensured = await db.rpc("ensure_pair_doodle");
+        if (!ensured.error && ensured.data) data = ensured.data as unknown as NonNullable<typeof initialData>;
+      }
       if (!alive) return;
       if (error) flash("Couldn’t load the board. Check the Supabase setup.");
       else {
@@ -71,11 +77,19 @@ export default function DoodleBoard() {
           : [...strokesRef.current, completed]);
       })
       .on("broadcast", { event: "snapshot" }, ({ payload }) => replaceStrokes((payload.strokes ?? []) as Stroke[]))
-      .subscribe();
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "pair_doodle", filter: "id=eq.true" }, (payload) => {
+        const next = (payload.new as { strokes?: unknown }).strokes;
+        if (Array.isArray(next)) replaceStrokes(next as Stroke[]);
+      })
+      .subscribe((status) => {
+        channelReadyRef.current = status === "SUBSCRIBED";
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") flash("Live drawing is unavailable. Refresh to reconnect.");
+      });
     channelRef.current = channel;
 
     return () => {
       alive = false;
+      channelReadyRef.current = false;
       channelRef.current = null;
       void db.removeChannel(channel);
     };
@@ -132,7 +146,7 @@ export default function DoodleBoard() {
     const stroke: Stroke = { id: crypto.randomUUID(), color, size, points: [pointFromEvent(event)] };
     activeStrokeRef.current = stroke;
     replaceStrokes([...strokesRef.current, stroke]);
-    void channelRef.current?.send({ type: "broadcast", event: "stroke-start", payload: { stroke } });
+    if (channelReadyRef.current) void channelRef.current?.send({ type: "broadcast", event: "stroke-start", payload: { stroke } });
   }
 
   function moveStroke(event: PointerEvent<HTMLCanvasElement>) {
@@ -144,7 +158,7 @@ export default function DoodleBoard() {
     const nextStroke = { ...active, points: [...active.points, point] };
     activeStrokeRef.current = nextStroke;
     replaceStrokes(strokesRef.current.map((stroke) => stroke.id === active.id ? nextStroke : stroke));
-    void channelRef.current?.send({ type: "broadcast", event: "stroke-point", payload: { strokeId: active.id, point } });
+    if (channelReadyRef.current) void channelRef.current?.send({ type: "broadcast", event: "stroke-point", payload: { strokeId: active.id, point } });
   }
 
   async function finishStroke(event: PointerEvent<HTMLCanvasElement>) {
@@ -152,7 +166,7 @@ export default function DoodleBoard() {
     if (!stroke || activePointerRef.current !== event.pointerId) return;
     activeStrokeRef.current = null;
     activePointerRef.current = null;
-    void channelRef.current?.send({ type: "broadcast", event: "stroke-end", payload: { stroke } });
+    if (channelReadyRef.current) void channelRef.current?.send({ type: "broadcast", event: "stroke-end", payload: { stroke } });
     if (!supabase) return;
     const { error } = await supabase.rpc("append_doodle_stroke", { p_stroke: stroke });
     if (error) flash("This stroke didn’t sync. Please try again.");
@@ -162,7 +176,7 @@ export default function DoodleBoard() {
     if (!supabase) return;
     const { error } = await supabase.rpc("save_doodle_snapshot", { p_strokes: next });
     if (error) { flash("Couldn’t save the board. Please try again."); return; }
-    void channelRef.current?.send({ type: "broadcast", event: "snapshot", payload: { strokes: next } });
+    if (channelReadyRef.current) void channelRef.current?.send({ type: "broadcast", event: "snapshot", payload: { strokes: next } });
     flash(message);
   }
 

@@ -31,12 +31,17 @@ export default function TicTacToe() {
     const db = client;
     let alive = true;
     async function load() {
-      const [{ data: gameData, error: gameError }, { data: roleData }] = await Promise.all([
-        db.from("pair_game").select("*").eq("id", true).single(),
+      const [{ data: initialGame, error: gameError }, { data: roleData }] = await Promise.all([
+        db.from("pair_game").select("*").eq("id", true).maybeSingle(),
         db.rpc("get_my_player"),
       ]);
       if (!alive) return;
-      if (gameError || !gameData) { setNotice("Couldn’t load the game."); return; }
+      let gameData = initialGame;
+      if (!gameData && !gameError) {
+        const ensured = await db.rpc("ensure_pair_game");
+        if (!ensured.error && ensured.data) gameData = ensured.data as unknown as NonNullable<typeof initialGame>;
+      }
+      if (gameError || !gameData) { setNotice("Couldn’t load the game. Please refresh."); return; }
       const next = parseGame(gameData);
       priorResult.current = `${next.status}:${next.winner ?? ""}`;
       setGame(next);

@@ -65,8 +65,10 @@ export type Database = {
     Views: Record<string, never>;
     Functions: {
       get_my_player: { Args: Record<string, never>; Returns: string };
+      ensure_pair_doodle: { Args: Record<string, never>; Returns: Json };
       append_doodle_stroke: { Args: { p_stroke: Json }; Returns: Json };
       save_doodle_snapshot: { Args: { p_strokes: Json }; Returns: Json };
+      ensure_pair_game: { Args: Record<string, never>; Returns: Json };
       make_tic_tac_toe_move: { Args: { p_cell_index: number }; Returns: Json };
       reset_tic_tac_toe: { Args: Record<string, never>; Returns: Json };
     };
