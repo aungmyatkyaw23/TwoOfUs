@@ -1,4 +1,14 @@
 export type Player = "him" | "her";
+
+export type BingoState = {
+  initialized: boolean;
+  numbers: number[];
+  marks: Record<Player, number[]>;
+  turn: Player;
+  status: "playing" | "won" | "draw";
+  winner: Player | null;
+  scores: Record<Player, number>;
+};
 export type BucketCategory = "Dates" | "Travel" | "Food" | "Cozy nights";
 
 export type BucketItem = {
@@ -38,7 +48,7 @@ export type GameState = {
   updated_at: string;
 };
 
-type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 export type Database = {
   public: {
@@ -53,6 +63,18 @@ export type Database = {
         Row: { id: boolean; board: Json; turn: string; status: string; winner: string | null; score: Json; updated_at: string };
         Insert: { id?: boolean; board?: Json; turn?: string; status?: string; winner?: string | null; score?: Json; updated_at?: string };
         Update: { board?: Json; turn?: string; status?: string; winner?: string | null; score?: Json; updated_at?: string };
+        Relationships: [];
+      };
+      pair_bingo: {
+        Row: { id: boolean; state: Json; updated_at: string };
+        Insert: { id?: boolean; state?: Json; updated_at?: string };
+        Update: { state?: Json; updated_at?: string };
+        Relationships: [];
+      };
+      pair_archery: {
+        Row: { id: boolean; state: Json; turn: string; revision: number; updated_at: string };
+        Insert: { id?: boolean; state?: Json; turn?: string; revision?: number; updated_at?: string };
+        Update: { state?: Json; turn?: string; revision?: number; updated_at?: string };
         Relationships: [];
       };
       shared_bucket_items: {
@@ -71,6 +93,13 @@ export type Database = {
       ensure_pair_game: { Args: Record<string, never>; Returns: Json };
       make_tic_tac_toe_move: { Args: { p_cell_index: number }; Returns: Json };
       reset_tic_tac_toe: { Args: Record<string, never>; Returns: Json };
+      ensure_pair_bingo: { Args: Record<string, never>; Returns: Json };
+      make_pair_bingo_pick: { Args: { p_cell_index: number }; Returns: Json };
+      reset_pair_bingo: { Args: Record<string, never>; Returns: Json };
+      ensure_pair_archery: { Args: Record<string, never>; Returns: Json };
+      initialize_pair_archery: { Args: { p_state: Json }; Returns: Json };
+      save_pair_archery_turn: { Args: { p_actor: string; p_expected_revision: number; p_state: Json }; Returns: Json };
+      reset_pair_archery: { Args: { p_state: Json }; Returns: Json };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;

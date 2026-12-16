@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Maximize2, Minimize2, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import type { Json, Player } from '../types';
 
 // Logical canvas dimensions
 const LOGICAL_W = 800;
@@ -61,6 +63,17 @@ interface StuckArrow {
   y: number;
   angle: number;
   isCupid: boolean;
+}
+
+interface SharedArcheryState {
+  initialized: true;
+  players: [PlayerState, PlayerState];
+  activePlayer: 0 | 1;
+  phase: 'AIMING' | 'GAME_OVER';
+  wind: number;
+  cupidArmed: false;
+  obstacles: Obstacle[];
+  stuckArrows: StuckArrow[];
 }
 
 interface Particle {
@@ -340,6 +353,31 @@ class SoundEngine {
   }
 }
 
+function parseArcheryRow(value: unknown): { state: SharedArcheryState; revision: number } | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  if (!row.state || typeof row.state !== 'object') return null;
+  const raw = row.state as Record<string, unknown>;
+  if (raw.initialized !== true || !Array.isArray(raw.players) || raw.players.length !== 2) return null;
+  if ((raw.activePlayer !== 0 && raw.activePlayer !== 1) || (raw.phase !== 'AIMING' && raw.phase !== 'GAME_OVER')) return null;
+  if (!Array.isArray(raw.obstacles) || !Array.isArray(raw.stuckArrows)) return null;
+  const players = raw.players as PlayerState[];
+  if (players.some((player, index) => !player || player.id !== index || typeof player.hp !== 'number' || typeof player.name !== 'string')) return null;
+  return {
+    state: {
+      initialized: true,
+      players: [{ ...players[0] }, { ...players[1] }],
+      activePlayer: raw.activePlayer,
+      phase: raw.phase,
+      wind: Number.isFinite(Number(raw.wind)) ? Number(raw.wind) : 0,
+      cupidArmed: false,
+      obstacles: raw.obstacles as Obstacle[],
+      stuckArrows: raw.stuckArrows as StuckArrow[],
+    },
+    revision: Number(row.revision ?? 0),
+  };
+}
+
 export default function ArcheryGame() {
   const [muted, setMuted] = useState(false);
   const [immersive, setImmersive] = useState(false);
@@ -391,10 +429,15 @@ export default function ArcheryGame() {
     color: 'red',
   });
   const [winner, setWinner] = useState<PlayerState | null>(null);
+  const [syncReady, setSyncReady] = useState(!supabase);
+  const [syncNotice, setSyncNotice] = useState(supabase ? 'Connecting to your shared duel…' : '');
+  const [myRole, setMyRole] = useState<Player | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const soundRef = useRef<SoundEngine>(new SoundEngine());
   const turnTimerRef = useRef<number | null>(null);
+  const myRoleRef = useRef<Player | null>(null);
+  const latestRevisionRef = useRef(0);
 
   // Mutable simulation state for smooth 60fps canvas loop without React re-render churn
   const simRef = useRef({
@@ -450,6 +493,105 @@ export default function ArcheryGame() {
     setCupidArmed(s.cupidArmed);
   }, []);
 
+  const snapshotFromSim = useCallback((): SharedArcheryState => {
+    const s = simRef.current;
+    return {
+      initialized: true,
+      players: [{ ...s.players[0] }, { ...s.players[1] }],
+      activePlayer: s.activePlayer,
+      phase: s.phase === 'GAME_OVER' ? 'GAME_OVER' : 'AIMING',
+      wind: s.wind,
+      cupidArmed: false,
+      obstacles: s.obstacles.map((obstacle) => ({ ...obstacle })),
+      stuckArrows: s.stuckArrows.map((arrow) => ({ ...arrow })),
+    };
+  }, []);
+
+  const applyArcheryRow = useCallback((value: unknown) => {
+    const parsed = parseArcheryRow(value);
+    if (!parsed || parsed.revision < latestRevisionRef.current) return;
+    latestRevisionRef.current = parsed.revision;
+    const s = simRef.current;
+    s.players = parsed.state.players;
+    s.activePlayer = parsed.state.activePlayer;
+    s.phase = parsed.state.phase;
+    s.wind = parsed.state.wind;
+    s.cupidArmed = false;
+    s.obstacles = parsed.state.obstacles;
+    s.stuckArrows = parsed.state.stuckArrows;
+    s.activeArrow = null;
+    s.drag = { active: false, pointerId: null, startX: 0, startY: 0, currX: 0, currY: 0 };
+    syncUiFromSim();
+    const champ = parsed.state.phase === 'GAME_OVER' ? parsed.state.players.find((player) => player.hp > 0) ?? null : null;
+    setWinner(champ ? { ...champ } : null);
+    setTurnBanner({ key: Date.now(), text: champ ? `${champ.name} wins the duel!` : `${parsed.state.players[parsed.state.activePlayer].name}'s turn`, color: parsed.state.activePlayer === 0 ? 'red' : 'blue' });
+    setStatusMsg(champ ? `${champ.name} wins the duel!` : `${parsed.state.players[parsed.state.activePlayer].name}'s turn — synced`);
+    setSyncReady(true);
+    setSyncNotice('Duel synced across both devices');
+  }, [syncUiFromSim]);
+
+  const persistArcheryState = useCallback(async (actor: Player) => {
+    if (!supabase) return;
+    const { data, error } = await supabase.rpc('save_pair_archery_turn', {
+      p_actor: actor,
+      p_expected_revision: latestRevisionRef.current,
+      p_state: snapshotFromSim() as unknown as Json,
+    });
+    if (error) {
+      setSyncNotice('This turn could not sync. Reload to get the latest game.');
+      const latest = await supabase.rpc('ensure_pair_archery');
+      if (!latest.error) applyArcheryRow(latest.data);
+      return;
+    }
+    applyArcheryRow(data);
+  }, [applyArcheryRow, snapshotFromSim]);
+
+  useEffect(() => {
+    const db = supabase;
+    if (!db) return;
+    let alive = true;
+    const channel = db.channel('twoofus-archery-updates', { config: { private: true } })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'pair_archery', filter: 'id=eq.true' }, (payload) => {
+        if (alive) applyArcheryRow(payload.new);
+      })
+      .subscribe();
+
+    async function load() {
+      const [{ data: row, error }, { data: role }] = await Promise.all([
+        db.rpc('ensure_pair_archery'),
+        db.rpc('get_my_player'),
+      ]);
+      if (!alive) return;
+      if (role === 'him' || role === 'her') {
+        myRoleRef.current = role;
+        setMyRole(role);
+      }
+      if (error) {
+        setSyncNotice('Couldn’t connect to the shared duel. Refresh to try again.');
+        return;
+      }
+      const rowState = row && typeof row === 'object' ? (row as Record<string, unknown>).state : null;
+      const isInitialized = Boolean(rowState && typeof rowState === 'object' && (rowState as Record<string, unknown>).initialized === true);
+      if (!isInitialized) {
+        const s = simRef.current;
+        s.activePlayer = Math.random() < 0.5 ? 0 : 1;
+        s.phase = 'AIMING';
+        const { data: initialized, error: initError } = await db.rpc('initialize_pair_archery', { p_state: snapshotFromSim() as unknown as Json });
+        if (!alive) return;
+        if (initError) { setSyncNotice('Couldn’t start the shared duel. Refresh to try again.'); return; }
+        applyArcheryRow(initialized);
+        return;
+      }
+      if (!parseArcheryRow(row)) {
+        setSyncNotice('Couldn’t load the shared duel. Refresh to try again.');
+        return;
+      }
+      applyArcheryRow(row);
+    }
+    void load();
+    return () => { alive = false; void db.removeChannel(channel); };
+  }, [applyArcheryRow, snapshotFromSim]);
+
   const toggleMute = () => {
     const next = !muted;
     soundRef.current.muted = next;
@@ -458,7 +600,7 @@ export default function ArcheryGame() {
 
   const toggleCupid = () => {
     const s = simRef.current;
-    if (s.phase !== 'AIMING') return;
+    if (s.phase !== 'AIMING' || !syncReady || (supabase && myRoleRef.current !== (s.activePlayer === 0 ? 'him' : 'her'))) return;
     if (s.players[s.activePlayer].cupidLeft <= 0) return;
     s.cupidArmed = !s.cupidArmed;
     setCupidArmed(s.cupidArmed);
@@ -542,6 +684,7 @@ export default function ArcheryGame() {
       turnTimerRef.current = window.setTimeout(() => {
         const s = simRef.current;
         if (s.phase === 'GAME_OVER') return;
+        const actor: Player = s.activePlayer === 0 ? 'him' : 'her';
 
         const nextCandidate: 0 | 1 = s.activePlayer === 0 ? 1 : 0;
         const nextWind = rollWind();
@@ -572,9 +715,10 @@ export default function ArcheryGame() {
           });
         }
         syncUiFromSim();
+        if (myRoleRef.current === actor) void persistArcheryState(actor);
       }, delayMs);
     },
-    [syncUiFromSim]
+    [persistArcheryState, syncUiFromSim]
   );
 
   const restartGame = useCallback(() => {
@@ -584,7 +728,7 @@ export default function ArcheryGame() {
     }
     const s = simRef.current;
     s.players = createInitialPlayers();
-    s.activePlayer = 0;
+    s.activePlayer = Math.random() < 0.5 ? 0 : 1;
     s.phase = 'AIMING';
     s.wind = rollWind();
     s.cupidArmed = false;
@@ -601,11 +745,23 @@ export default function ArcheryGame() {
     setStatusMsg('New duel! Drag anywhere on the arena to aim and release to shoot.');
     setTurnBanner({
       key: Date.now(),
-      text: "Him's turn",
-      color: 'red',
+      text: `${s.players[s.activePlayer].name}'s turn`,
+      color: s.activePlayer === 0 ? 'red' : 'blue',
     });
     syncUiFromSim();
-  }, [syncUiFromSim]);
+    if (supabase) {
+      setSyncReady(false);
+      setSyncNotice('Starting a new shared duel…');
+      void supabase.rpc('reset_pair_archery', { p_state: snapshotFromSim() as unknown as Json }).then(async ({ data, error }) => {
+        if (error) {
+          setSyncNotice('Couldn’t restart the shared duel. Reloading the current game…');
+          const latest = await supabase.rpc('ensure_pair_archery');
+          if (!latest.error) applyArcheryRow(latest.data);
+          else setSyncReady(true);
+        } else applyArcheryRow(data);
+      });
+    }
+  }, [applyArcheryRow, snapshotFromSim, syncUiFromSim]);
 
   useEffect(() => {
     return () => {
@@ -627,7 +783,7 @@ export default function ArcheryGame() {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const s = simRef.current;
-    if (s.phase !== 'AIMING') return;
+    if (s.phase !== 'AIMING' || !syncReady || (supabase && myRoleRef.current !== (s.activePlayer === 0 ? 'him' : 'her'))) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
 
     const pt = toLogicalCoords(e.clientX, e.clientY);
@@ -885,6 +1041,8 @@ export default function ArcheryGame() {
                 setWinner({ ...champ });
                 setStatusMsg(`🏆 ${champ.name} wins the duel!`);
                 syncUiFromSim();
+                const actor: Player = arrow.shooter === 0 ? 'him' : 'her';
+                if (myRoleRef.current === actor) void persistArcheryState(actor);
               } else {
                 s.phase = 'RESOLVING';
                 syncUiFromSim();
@@ -1669,7 +1827,7 @@ export default function ArcheryGame() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [advanceTurnAfterDelay, syncUiFromSim]);
+  }, [advanceTurnAfterDelay, persistArcheryState, syncUiFromSim]);
 
   const activePlayerObj = players[activePlayer];
   const windStrength = Math.abs(wind);
@@ -1799,14 +1957,14 @@ export default function ArcheryGame() {
         {/* Status Message & Action Controls */}
         <div className="archery-actions">
           <p className="archery-status-copy">
-            {statusMsg}
+            {statusMsg || (syncReady ? `${players[activePlayer].name}'s turn` : 'Connecting to shared duel…')}
           </p>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={toggleCupid}
-              disabled={phase !== 'AIMING' || activePlayerObj.cupidLeft <= 0}
+              disabled={!syncReady || (supabase && myRole !== (activePlayer === 0 ? 'him' : 'her')) || phase !== 'AIMING' || activePlayerObj.cupidLeft <= 0}
               className={`archery-cupid-button ${
                 cupidArmed
                   ? 'is-armed'
@@ -1822,6 +1980,7 @@ export default function ArcheryGame() {
             <button
               type="button"
               onClick={restartGame}
+              disabled={!syncReady}
               className="archery-restart-button"
             >
               <RotateCcw className="w-4 h-4" />
@@ -1829,6 +1988,7 @@ export default function ArcheryGame() {
             </button>
           </div>
         </div>
+        <p className="sr-only" role="status" aria-live="polite">{syncNotice}</p>
 
         {/* Canvas Arena */}
         <div className="archery-arena">
