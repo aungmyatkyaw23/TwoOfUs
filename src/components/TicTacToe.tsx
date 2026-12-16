@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import confetti from "canvas-confetti";
-import { RotateCcw, Sparkles } from "lucide-react";
+import { Expand, Minimize2, RotateCcw, Sparkles } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import type { GameState, Player } from "../types";
 
@@ -18,7 +18,7 @@ function parseGame(value: unknown): GameState {
   };
 }
 
-export default function TicTacToe() {
+export default function TicTacToe({ fullscreen, onToggleFullscreen }: { fullscreen: boolean; onToggleFullscreen: () => void }) {
   const [game, setGame] = useState<GameState | null>(null);
   const [player, setPlayer] = useState<Player | null>(null);
   const [busy, setBusy] = useState(false);
@@ -96,7 +96,13 @@ export default function TicTacToe() {
     <section className="feature-card game-card">
       <div className="feature-heading">
         <div><span className="eyebrow">A TINY FRIENDLY RIVALRY</span><h2>Three in a row</h2><p>Take turns, wherever you are.</p></div>
-        <span className="feature-icon lilac"><Sparkles size={19} /></span>
+        <div className="games-heading-actions">
+          <button type="button" className="games-fullscreen-button" onClick={onToggleFullscreen} aria-label={fullscreen ? "Exit full screen" : "Play full screen"} title={fullscreen ? "Exit full screen" : "Play full screen"}>
+            {fullscreen ? <Minimize2 size={16} /> : <Expand size={16} />}
+            <span>{fullscreen ? "Exit" : "Full screen"}</span>
+          </button>
+          <span className="feature-icon lilac"><Sparkles size={19} /></span>
+        </div>
       </div>
       <div className="score-strip">
         <div><span>YOU</span><strong>{myScore}</strong></div><i />

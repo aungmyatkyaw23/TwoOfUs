@@ -9,7 +9,7 @@ const PinLogin = lazy(() => import("./components/PinLogin"));
 const RelationshipCounter = lazy(() => import("./components/RelationshipCounter"));
 const MonthsaryStatus = lazy(() => import("./components/MonthsaryStatus"));
 const DoodleBoard = lazy(() => import("./components/DoodleBoard"));
-const TicTacToe = lazy(() => import("./components/TicTacToe"));
+const GamesHub = lazy(() => import("./components/GamesHub"));
 const SharedBucketList = lazy(() => import("./components/SharedBucketList"));
 
 function FeatureLoading() {
@@ -101,7 +101,7 @@ export default function App() {
         </section>
         <section className={`dashboard-panel bucket-panel ${activeTab === "bucket" ? "is-active" : ""}`}>{(!isMobile || activeTab === "bucket") && <Suspense fallback={<FeatureLoading />}><SharedBucketList /></Suspense>}</section>
         <section className={`dashboard-panel feature-panel doodle-panel ${activeTab === "doodle" ? "is-active" : ""}`}>{(!isMobile || activeTab === "doodle") && <Suspense fallback={<FeatureLoading />}><DoodleBoard /></Suspense>}</section>
-        <section className={`dashboard-panel feature-panel game-panel ${activeTab === "game" ? "is-active" : ""}`}>{(!isMobile || activeTab === "game") && <Suspense fallback={<FeatureLoading />}><TicTacToe /></Suspense>}</section>
+        <section className={`dashboard-panel feature-panel game-panel ${activeTab === "game" ? "is-active" : ""}`}>{(!isMobile || activeTab === "game") && <Suspense fallback={<FeatureLoading />}><GamesHub /></Suspense>}</section>
       </div>
       <footer className="app-footer"><Heart size={13} fill="currentColor" /> made for our favorite two people</footer>
       <nav className="mobile-bottom-nav" aria-label="Main sections">
