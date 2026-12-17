@@ -2876,6 +2876,8 @@ body {
   border-radius: 13px;
   background: var(--player-soft);
   font-size: 23px;
+  animation: none;
+  transform: none;
 }
 .archery-player-card .font-display.truncate {
   color: var(--player-accent);

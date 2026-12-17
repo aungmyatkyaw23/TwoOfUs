@@ -21,6 +21,7 @@ const P1_X = 84;
 const P2_X = 716;
 
 type GamePhase = 'AIMING' | 'FLYING' | 'RESOLVING' | 'GAME_OVER';
+type ArcherExpression = 'idle' | 'cry' | 'laugh';
 
 interface PlayerState {
   id: 0 | 1;
@@ -32,6 +33,8 @@ interface PlayerState {
   hp: number;
   cupidLeft: number;
   lovestruck: boolean;
+  expression: ArcherExpression;
+  exprTimer: number;
   shots: number;
   hits: number;
   headshots: number;
@@ -214,13 +217,15 @@ function createInitialPlayers(): [PlayerState, PlayerState] {
     {
       id: 0,
       name: 'Him',
-      avatar: '🦁',
+      avatar: '🐱',
       color: '#e11d48',
       darkColor: '#9d174d',
       x: P1_X,
       hp: 100,
       cupidLeft: 2,
       lovestruck: false,
+      expression: 'idle',
+      exprTimer: 0,
       shots: 0,
       hits: 0,
       headshots: 0,
@@ -228,13 +233,15 @@ function createInitialPlayers(): [PlayerState, PlayerState] {
     {
       id: 1,
       name: 'Her',
-      avatar: '🦁 ྀི',
+      avatar: '🦁',
       color: '#be185d',
       darkColor: '#831843',
       x: P2_X,
       hp: 100,
       cupidLeft: 2,
       lovestruck: false,
+      expression: 'idle',
+      exprTimer: 0,
       shots: 0,
       hits: 0,
       headshots: 0,
@@ -279,6 +286,12 @@ class SoundEngine {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  unlock() {
+    if (this.muted) return;
+    const ctx = this.ensureCtx();
+    if (ctx?.state === 'suspended') void ctx.resume().catch(() => {});
   }
 
   playShoot(isCupid: boolean) {
@@ -347,6 +360,44 @@ class SoundEngine {
     osc.stop(now + 0.12);
   }
 
+  playLaugh() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const pitches = [620, 560, 510, 460, 540];
+    pitches.forEach((baseFreq, idx) => {
+      const start = ctx.currentTime + 0.08 + idx * 0.095;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(baseFreq, start);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.18, start + 0.035);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.85, start + 0.075);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.13, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.08);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.085);
+    });
+  }
+
+  playCry() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now + 0.08);
+    osc.frequency.linearRampToValueAtTime(340, now + 0.42);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.09, now + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now + 0.08);
+    osc.stop(now + 0.46);
+  }
+
   playWin() {
     const ctx = this.ensureCtx();
     if (!ctx) return;
@@ -379,7 +430,7 @@ function parseArcheryRow(value: unknown): { state: SharedArcheryState; revision:
   return {
     state: {
       initialized: true,
-      players: [{ ...players[0] }, { ...players[1] }],
+      players: players.map((player) => ({ ...player, expression: player.expression === 'cry' || player.expression === 'laugh' ? player.expression : 'idle', exprTimer: Number.isFinite(Number(player.exprTimer)) ? Number(player.exprTimer) : 0 })) as [PlayerState, PlayerState],
       activePlayer: raw.activePlayer,
       phase: raw.phase,
       wind: Number.isFinite(Number(raw.wind)) ? Number(raw.wind) : 0,
@@ -389,6 +440,335 @@ function parseArcheryRow(value: unknown): { state: SharedArcheryState; revision:
     },
     revision: Number(row.revision ?? 0),
   };
+}
+
+interface CharacterDrawConfig {
+  id: 0 | 1;
+  role: 'boy' | 'girl';
+  color: string; // e.g. '#ef4444' (boy) or '#3b82f6' (girl)
+  x: number;
+  feetY: number;
+  expression: ArcherExpression;
+  lovestruck?: boolean;
+}
+
+function drawCartoonArcher(
+  ctx: CanvasRenderingContext2D,
+  player: CharacterDrawConfig,
+  time: number,
+  aimAngle: number | null = null,
+  powerRatio = 0
+) {
+  const facing = player.id === 0 ? 1 : -1;
+  const isGirl = player.role === 'girl';
+  const expr: ArcherExpression = player.lovestruck ? 'idle' : player.expression;
+
+  const breath = Math.sin(time * 3.4 + player.id * 2) * 1.4;
+  const laughBounce = expr === 'laugh' ? Math.abs(Math.sin(time * 22)) * 4.5 : 0;
+  const cryShake = expr === 'cry' ? Math.sin(time * 42) * 1.8 : 0;
+
+  const cx = player.x + cryShake;
+  const feetY = player.feetY;
+  const hipY = feetY - 15 - laughBounce + breath * 0.4;
+  const shoulderY = feetY - 33 - laughBounce + breath;
+  const headY = feetY - 46 - laughBounce + breath;
+
+  ctx.save();
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+  ctx.beginPath();
+  ctx.ellipse(player.x, feetY + 2, 18, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Quiver
+  ctx.save();
+  ctx.translate(cx - facing * 9, shoulderY + 6);
+  ctx.rotate(-facing * 0.32);
+  ctx.fillStyle = '#92400e';
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.roundRect(-4, -9, 8, 17, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Legs & boots
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 4.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - 5, hipY);
+  ctx.lineTo(cx - 7, feetY - 3);
+  ctx.moveTo(cx + 5, hipY);
+  ctx.lineTo(cx + 7, feetY - 3);
+  ctx.stroke();
+
+  ctx.fillStyle = isGirl ? '#ec4899' : '#78350f';
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.ellipse(cx - 7, feetY - 2, 5.5, 3.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(cx + 7, feetY - 2, 5.5, 3.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Tunic / Dress + Belt
+  ctx.fillStyle = player.color;
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  if (isGirl) {
+    ctx.moveTo(cx - 8, shoulderY);
+    ctx.lineTo(cx + 8, shoulderY);
+    ctx.lineTo(cx + 12, hipY + 3);
+    ctx.lineTo(cx - 12, hipY + 3);
+    ctx.closePath();
+  } else {
+    ctx.roundRect(cx - 9, shoulderY, 18, hipY - shoulderY + 2, 5);
+  }
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#451a03';
+  ctx.fillRect(cx - 9, hipY - 5, 18, 3.5);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(cx - 2.5, hipY - 5.5, 5, 4.5);
+
+  // Girl's bouncy pigtail + bow
+  if (isGirl) {
+    const bounce = Math.sin(time * 6 + 1) * 2.5 - laughBounce * 0.4;
+    ctx.fillStyle = '#92400e';
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx - facing * 13, headY + 2 + bounce, 5.5, 8.5, facing * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f472b6';
+    ctx.beginPath();
+    ctx.arc(cx - facing * 10, headY - 4 + bounce * 0.5, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Head + cheeks
+  ctx.fillStyle = '#fde68a';
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(cx, headY, 12.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = isGirl ? 'rgba(244, 114, 182, 0.45)' : 'rgba(248, 113, 113, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(cx + facing * 6.5, headY + 3.2, 3.2, 2, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx - facing * 3.5, headY + 3.2, 2.6, 1.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Hair & headwear
+  if (isGirl) {
+    ctx.fillStyle = '#92400e';
+    ctx.beginPath();
+    ctx.arc(cx, headY - 3, 12, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fill();
+
+    ctx.fillStyle = '#3b82f6';
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(cx - 12, headY - 9.5, 24, 4.5, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f472b6';
+    ctx.beginPath();
+    ctx.arc(cx - facing * 6, headY - 12, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(cx - facing * 6, headY - 12, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#c2410c';
+    ctx.beginPath();
+    ctx.moveTo(cx + facing * 4, headY - 10);
+    ctx.lineTo(cx + facing * 10, headY - 14);
+    ctx.lineTo(cx + facing * 7, headY - 7);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#dc2626';
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 13, headY - 6);
+    ctx.quadraticCurveTo(cx - 2, headY - 21, cx + 13, headY - 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    const featherWobble = Math.sin(time * 7) * 1.5;
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - facing * 5, headY - 13);
+    ctx.quadraticCurveTo(cx - facing * 13, headY - 22 + featherWobble, cx - facing * 16, headY - 18 + featherWobble);
+    ctx.stroke();
+  }
+
+  // Facial Expressions: Cry / Laugh / Idle
+  const eye1X = cx + facing * 5.2;
+  const eye2X = cx - facing * 1.6;
+  const eyeY = headY - 1.5;
+
+  if (expr === 'cry') {
+    // Scrunched `> <` eyes
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(eye2X - 2.5, eyeY - 2.5);
+    ctx.lineTo(eye2X + 1.5, eyeY);
+    ctx.lineTo(eye2X - 2.5, eyeY + 2.5);
+    ctx.moveTo(eye1X + 2.5, eyeY - 2.5);
+    ctx.lineTo(eye1X - 1.5, eyeY);
+    ctx.lineTo(eye1X + 2.5, eyeY + 2.5);
+    ctx.stroke();
+
+    // Animated waterfall tear streams
+    const tearStream = Math.sin(time * 24) * 1.8;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(eye2X - 2, eyeY + 2);
+    ctx.quadraticCurveTo(eye2X - 6, eyeY + 8, eye2X - 5, eyeY + 15 + tearStream);
+    ctx.moveTo(eye1X + 2, eyeY + 2);
+    ctx.quadraticCurveTo(eye1X + 6, eyeY + 8, eye1X + 5, eyeY + 15 - tearStream);
+    ctx.stroke();
+
+    // Wide wailing mouth
+    ctx.fillStyle = '#991b1b';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(cx + facing * 2, headY + 5.8, 4.2, 3.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (expr === 'laugh') {
+    // Happy squinting `^ ^` eyes
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(eye2X, eyeY + 1, 2.6, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(eye1X, eyeY + 1, 2.6, Math.PI, Math.PI * 2);
+    ctx.stroke();
+
+    // Wide laughing D-mouth + tongue
+    ctx.fillStyle = '#991b1b';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx + facing * 2, headY + 3.5, 4.6, 0, Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath();
+    ctx.arc(cx + facing * 2, headY + 6.8, 2.2, Math.PI, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Goofy asymmetric eyes + cheeky `:P` tongue
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(eye1X, eyeY, 3.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(eye2X, eyeY, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const pupilShift = aimAngle !== null ? -facing * 0.4 : facing * 0.8;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(eye1X + pupilShift, eyeY, 1.4, 0, Math.PI * 2);
+    ctx.arc(eye2X - pupilShift * 0.5, eyeY, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (isGirl) {
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(eye1X + facing * 2, eyeY - 2.4);
+      ctx.lineTo(eye1X + facing * 3.8, eyeY - 4);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.arc(cx + facing * 2, headY + 3.5, 3.8, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+
+    if (aimAngle !== null || isGirl) {
+      ctx.fillStyle = '#fb7185';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cx + facing * 4.2, headY + 6.4, 2.1, 0, Math.PI);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Arms + Bow
+  const drawAngle = aimAngle !== null ? aimAngle : facing === 1 ? -0.22 : Math.PI + 0.22;
+  const pull = aimAngle !== null ? 5 + powerRatio * 13 : 3;
+  const bowX = cx + Math.cos(drawAngle) * 15;
+  const bowY = shoulderY + 6 + Math.sin(drawAngle) * 15;
+  const stringPullX = bowX - Math.cos(drawAngle) * pull;
+  const stringPullY = bowY - Math.sin(drawAngle) * pull;
+
+  ctx.strokeStyle = '#fde68a';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx, shoulderY + 5);
+  ctx.lineTo(bowX, bowY);
+  ctx.moveTo(cx, shoulderY + 5);
+  ctx.lineTo(stringPullX, stringPullY);
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(bowX, bowY);
+  ctx.rotate(drawAngle);
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-2, -16);
+  ctx.lineTo(-pull, 0);
+  ctx.lineTo(-2, 16);
+  ctx.stroke();
+  ctx.strokeStyle = isGirl ? '#db2777' : '#92400e';
+  ctx.lineWidth = 3.4;
+  ctx.beginPath();
+  ctx.arc(-4, 0, 16.5, -Math.PI * 0.44, Math.PI * 0.44);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.restore();
 }
 
 export default function ArcheryGame() {
@@ -568,7 +948,7 @@ export default function ArcheryGame() {
       return;
     }
     applyArcheryRow(data);
-  }, [applyArcheryRow, snapshotFromSim]);
+  }, [applyArcheryRow, snapshotFromSim, syncUiFromSim]);
 
   useEffect(() => {
     const maybeClient = supabase;
@@ -599,8 +979,20 @@ export default function ArcheryGame() {
       })
       .on('broadcast', { event: 'arrow-resolved' }, ({ payload }) => {
         if (!alive || !payload || typeof payload !== 'object') return;
-        const shotId = (payload as Record<string, unknown>).shotId;
+        const event = payload as Record<string, unknown>;
+        const shotId = event.shotId;
         if (typeof shotId === 'string' && remoteArrowRef.current?.shotId === shotId) remoteArrowRef.current = null;
+        const expression = event.expression;
+        const playerIndex = event.playerIndex;
+        const shooter = event.shooter;
+        if ((expression !== 'cry' && expression !== 'laugh') || (playerIndex !== 0 && playerIndex !== 1)) return;
+        if ((shooter === 0 || shooter === 1) && myRoleRef.current === (shooter === 0 ? 'him' : 'her')) return;
+        const reactingPlayer = simRef.current.players[playerIndex];
+        reactingPlayer.expression = expression;
+        reactingPlayer.exprTimer = expression === 'cry' ? 1.5 : 1.6;
+        syncUiFromSim();
+        if (expression === 'cry') soundRef.current.playCry();
+        else soundRef.current.playLaugh();
       })
       .subscribe((status) => {
         realtimeConnectedRef.current = status === 'SUBSCRIBED';
@@ -646,6 +1038,7 @@ export default function ArcheryGame() {
   const toggleMute = () => {
     const next = !muted;
     soundRef.current.muted = next;
+    if (!next) soundRef.current.unlock();
     setMuted(next);
   };
 
@@ -822,6 +1215,7 @@ export default function ArcheryGame() {
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    soundRef.current.unlock();
     const s = simRef.current;
     if (s.phase !== 'AIMING' || !syncReady || (supabase && myRoleRef.current !== (s.activePlayer === 0 ? 'him' : 'her'))) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -919,6 +1313,12 @@ export default function ArcheryGame() {
     const stepSimulation = (dt: number) => {
       const s = simRef.current;
       s.time += dt;
+      for (const player of s.players) {
+        if (player.exprTimer > 0) {
+          player.exprTimer = Math.max(0, player.exprTimer - dt);
+          if (player.exprTimer === 0) player.expression = 'idle';
+        }
+      }
 
       if (s.shakeTime > 0) {
         s.shakeTime = Math.max(0, s.shakeTime - dt);
@@ -986,10 +1386,20 @@ export default function ArcheryGame() {
           if (shotId) broadcastArrowEvent('arrow-flight', { shotId, shooter: arrow.shooter, x: arrow.x, y: arrow.y, vx: arrow.vx, vy: arrow.vy, angle: arrow.angle, isCupid: arrow.isCupid });
           lastArrowBroadcastAtRef.current = now;
         }
-        const finishArrowBroadcast = () => {
+        const finishArrowBroadcast = (expression?: ArcherExpression, playerIndex?: 0 | 1) => {
           const shotId = activeShotIdRef.current;
-          if (shotId && myRoleRef.current === shooterRole) broadcastArrowEvent('arrow-resolved', { shotId });
+          if (shotId && myRoleRef.current === shooterRole) {
+            broadcastArrowEvent('arrow-resolved', { shotId, shooter: arrow.shooter, expression, playerIndex });
+          }
           activeShotIdRef.current = null;
+        };
+        const makeOpponentLaugh = () => {
+          const opponentIndex: 0 | 1 = arrow.shooter === 0 ? 1 : 0;
+          const opponent = s.players[opponentIndex];
+          opponent.expression = 'laugh';
+          opponent.exprTimer = 1.6;
+          soundRef.current.playLaugh();
+          finishArrowBroadcast('laugh', opponentIndex);
         };
         const opponentIdx: 0 | 1 = arrow.shooter === 0 ? 1 : 0;
         const opponent = s.players[opponentIdx];
@@ -1042,10 +1452,10 @@ export default function ArcheryGame() {
 
           if (hitHead || hitBody) {
             resolved = true;
-            finishArrowBroadcast();
             s.activeArrow = null;
 
             if (arrow.isCupid) {
+              finishArrowBroadcast();
               // Cupid hit: no damage, +10 HP, lovestruck skip turn
               opponent.hp = Math.min(100, opponent.hp + 10);
               opponent.lovestruck = true;
@@ -1061,6 +1471,11 @@ export default function ArcheryGame() {
               advanceTurnAfterDelay(900);
             } else {
               // Damage scales with shot power around base 50 (head) / 20 (body)
+              opponent.expression = 'cry';
+              opponent.exprTimer = 1.5;
+              soundRef.current.playCry();
+              finishArrowBroadcast('cry', opponentIdx);
+
               const baseDmg = hitHead ? 50 : 20;
               const powerScale = 0.65 + 0.55 * arrow.powerRatio;
               const dmg = Math.max(1, Math.round(baseDmg * powerScale));
@@ -1120,7 +1535,7 @@ export default function ArcheryGame() {
           }
           if (hitObs) {
             resolved = true;
-            finishArrowBroadcast();
+            makeOpponentLaugh();
             s.activeArrow = null;
             s.stuckArrows = [...s.stuckArrows.slice(-11), { x: tipX, y: tipY, angle: arrow.angle, isCupid: arrow.isCupid }];
             soundRef.current.playThud();
@@ -1137,7 +1552,7 @@ export default function ArcheryGame() {
           const terrY = getTerrainY(tipX);
           if (tipX >= 0 && tipX <= LOGICAL_W && tipY >= terrY) {
             resolved = true;
-            finishArrowBroadcast();
+            makeOpponentLaugh();
             s.activeArrow = null;
             s.stuckArrows = [...s.stuckArrows.slice(-11), { x: tipX, y: terrY, angle: arrow.angle, isCupid: arrow.isCupid }];
             soundRef.current.playThud();
@@ -1152,7 +1567,7 @@ export default function ArcheryGame() {
           // 5. Out of bounds
           if (arrow.x < -50 || arrow.x > LOGICAL_W + 50 || arrow.y > LOGICAL_H + 50) {
             resolved = true;
-            finishArrowBroadcast();
+            makeOpponentLaugh();
             s.activeArrow = null;
             setStatusMsg('Shot flew out of bounds!');
             s.phase = 'RESOLVING';
@@ -1339,162 +1754,48 @@ export default function ArcheryGame() {
     ) => {
       const s = simRef.current;
       const hb = getArcherHitboxes(player.x);
-      const facing = player.id === 0 ? 1 : -1;
-      const breath = Math.sin(s.time * 3.2 + player.id * 2) * 1.2;
 
-      ctx.save();
-
-      // Ground shadow
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-      ctx.beginPath();
-      ctx.ellipse(player.x, hb.feetY + 2, 16, 4.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Active player subtle ground ring
       if (isActive && s.phase === 'AIMING') {
+        ctx.save();
         ctx.strokeStyle = player.color;
         ctx.lineWidth = 2;
         ctx.globalAlpha = 0.45 + 0.25 * Math.sin(s.time * 5);
         ctx.beginPath();
         ctx.ellipse(player.x, hb.feetY + 2, 22, 6, 0, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.globalAlpha = 1;
+        ctx.restore();
       }
 
-      const hipY = hb.feetY - 19 + breath * 0.4;
-      const shoulderY = hb.feetY - 39 + breath;
-      const headY = hb.feetY - 49 + breath;
+      drawCartoonArcher(ctx, {
+        id: player.id,
+        role: player.id === 0 ? 'boy' : 'girl',
+        color: player.color,
+        x: player.x,
+        feetY: hb.feetY,
+        expression: player.exprTimer > 0 ? player.expression : 'idle',
+        lovestruck: player.lovestruck,
+      }, s.time, aimAngle, powerRatio);
 
-      // Stick figure legs
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 3.5;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(player.x - 8, hb.feetY);
-      ctx.lineTo(player.x, hipY);
-      ctx.lineTo(player.x + 8, hb.feetY);
-      ctx.stroke();
-
-      // Torso (team colored)
-      ctx.strokeStyle = player.color;
-      ctx.lineWidth = 4.5;
-      ctx.beginPath();
-      ctx.moveTo(player.x, hipY);
-      ctx.lineTo(player.x, shoulderY);
-      ctx.stroke();
-
-      // Head
-      ctx.fillStyle = '#fde68a';
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.arc(player.x, headY, 9.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Eye looking toward opponent
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.arc(player.x + facing * 3.8, headY - 0.5, 1.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Headband + fluttering tails
-      ctx.fillStyle = player.color;
-      ctx.fillRect(player.x - 9.5, headY - 5.5, 19, 4);
-      const flutter = Math.sin(s.time * 8 + player.id) * 2.5 + s.wind * 0.35;
-      ctx.strokeStyle = player.color;
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(player.x - facing * 9, headY - 3.5);
-      ctx.quadraticCurveTo(
-        player.x - facing * 15,
-        headY - 4 + flutter * 0.5,
-        player.x - facing * 20,
-        headY - 1 + flutter
-      );
-      ctx.moveTo(player.x - facing * 9, headY - 2.5);
-      ctx.quadraticCurveTo(
-        player.x - facing * 14,
-        headY + 1 + flutter * 0.4,
-        player.x - facing * 18,
-        headY + 4 + flutter
-      );
-      ctx.stroke();
-
-      // Bow & Arms
-      const drawAngle = aimAngle !== null ? aimAngle : facing === 1 ? -0.22 : Math.PI + 0.22;
-      const pull = aimAngle !== null ? 5 + powerRatio * 13 : 3;
-
-      const bowDist = 14;
-      const bowX = player.x + Math.cos(drawAngle) * bowDist;
-      const bowY = shoulderY + 4 + Math.sin(drawAngle) * bowDist;
-
-      // Front arm holding bow
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(player.x, shoulderY + 3);
-      ctx.lineTo(bowX, bowY);
-      ctx.stroke();
-
-      // Back arm pulling string
-      const stringPullX = bowX - Math.cos(drawAngle) * pull;
-      const stringPullY = bowY - Math.sin(drawAngle) * pull;
-      ctx.beginPath();
-      ctx.moveTo(player.x, shoulderY + 3);
-      ctx.lineTo(stringPullX, stringPullY);
-      ctx.stroke();
-
-      // Bow limbs + string
-      ctx.save();
-      ctx.translate(bowX, bowY);
-      ctx.rotate(drawAngle);
-
-      // Bowstring (from top tip, to pulled center, to bottom tip)
-      ctx.strokeStyle = '#f8fafc';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(-2, -16);
-      ctx.lineTo(-pull, 0);
-      ctx.lineTo(-2, 16);
-      ctx.stroke();
-
-      // Curved wooden bow
-      ctx.strokeStyle = '#92400e';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.arc(-4, 0, 16.5, -Math.PI * 0.44, Math.PI * 0.44);
-      ctx.stroke();
-      ctx.restore();
-
-      // Nocked arrow when aiming
       if (aimAngle !== null) {
-        drawArrowGraphic(
-          ctx,
-          stringPullX + Math.cos(drawAngle) * 12,
-          stringPullY + Math.sin(drawAngle) * 12,
-          drawAngle,
-          isCupidArmed
-        );
+        const drawAngle = aimAngle;
+        const pull = 5 + powerRatio * 13;
+        const bowX = player.x + Math.cos(drawAngle) * 15;
+        const bowY = hb.feetY - 27 + Math.sin(drawAngle) * 15;
+        drawArrowGraphic(ctx, bowX - Math.cos(drawAngle) * (pull * 0.65), bowY - Math.sin(drawAngle) * (pull * 0.65), drawAngle, isCupidArmed);
 
-        // Power bar above archer while dragging
         const barW = 54;
         const barH = 8;
         const barX = player.x - barW / 2;
-        const barY = headY - 28;
+        const barY = hb.feetY - 82;
+        ctx.save();
         ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
         ctx.beginPath();
         ctx.roundRect(barX - 2, barY - 2, barW + 4, barH + 4, 5);
         ctx.fill();
-
-        const pctColor =
-          powerRatio > 0.75 ? '#ef4444' : powerRatio > 0.45 ? '#f59e0b' : '#22c55e';
-        ctx.fillStyle = pctColor;
+        ctx.fillStyle = powerRatio > 0.75 ? '#ef4444' : powerRatio > 0.45 ? '#f59e0b' : '#22c55e';
         ctx.beginPath();
         ctx.roundRect(barX, barY, Math.max(4, barW * powerRatio), barH, 3);
         ctx.fill();
-
         ctx.font = '700 11px "Lilita One", system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = '#ffffff';
@@ -1503,18 +1804,17 @@ export default function ArcheryGame() {
         const pctLabel = `${Math.round(powerRatio * 100)}%`;
         ctx.strokeText(pctLabel, player.x, barY - 5);
         ctx.fillText(pctLabel, player.x, barY - 5);
+        ctx.restore();
       }
 
-      // Lovestruck indicator above head
       if (player.lovestruck) {
         const bob = Math.sin(s.time * 5) * 3;
-        ctx.font = '20px system-ui, sans-serif';
+        ctx.font = '18px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('😍', player.x, headY - 22 + bob);
+        ctx.fillText('😍', player.x, hb.feetY - 74 + bob);
       } else if (isActive && s.phase === 'AIMING' && aimAngle === null) {
-        // Bobbing active marker above active player
         const bob = Math.sin(s.time * 5.2) * 4;
-        const markerY = headY - 24 + bob;
+        const markerY = hb.feetY - 70 + bob;
         ctx.fillStyle = player.color;
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2;
@@ -1526,8 +1826,6 @@ export default function ArcheryGame() {
         ctx.fill();
         ctx.stroke();
       }
-
-      ctx.restore();
     };
 
     const drawTrajectoryPreview = (
