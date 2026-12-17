@@ -422,12 +422,8 @@ export default function ArcheryGame() {
   const [phase, setPhase] = useState<GamePhase>('AIMING');
   const [wind, setWind] = useState<number>(() => rollWind());
   const [cupidArmed, setCupidArmed] = useState(false);
-  const [statusMsg, setStatusMsg] = useState(null);
-  const [turnBanner, setTurnBanner] = useState<{ key: number; text: string; color: string }>({
-    key: 1,
-    text: "Him's turn",
-    color: 'red',
-  });
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
   const [winner, setWinner] = useState<PlayerState | null>(null);
   const [syncReady, setSyncReady] = useState(!supabase);
   const [syncNotice, setSyncNotice] = useState(supabase ? 'Connecting to your shared duel…' : '');
@@ -524,22 +520,23 @@ export default function ArcheryGame() {
     syncUiFromSim();
     const champ = parsed.state.phase === 'GAME_OVER' ? parsed.state.players.find((player) => player.hp > 0) ?? null : null;
     setWinner(champ ? { ...champ } : null);
-    setTurnBanner({ key: Date.now(), text: champ ? `${champ.name} wins the duel!` : `${parsed.state.players[parsed.state.activePlayer].name}'s turn`, color: parsed.state.activePlayer === 0 ? 'red' : 'blue' });
     setStatusMsg(champ ? `${champ.name} wins the duel!` : `${parsed.state.players[parsed.state.activePlayer].name}'s turn — synced`);
     setSyncReady(true);
     setSyncNotice('Duel synced across both devices');
   }, [syncUiFromSim]);
 
   const persistArcheryState = useCallback(async (actor: Player) => {
-    if (!supabase) return;
-    const { data, error } = await supabase.rpc('save_pair_archery_turn', {
+    const maybeClient = supabase;
+    if (!maybeClient) return;
+    const client: NonNullable<typeof maybeClient> = maybeClient;
+    const { data, error } = await client.rpc('save_pair_archery_turn', {
       p_actor: actor,
       p_expected_revision: latestRevisionRef.current,
       p_state: snapshotFromSim() as unknown as Json,
     });
     if (error) {
       setSyncNotice('This turn could not sync. Reload to get the latest game.');
-      const latest = await supabase.rpc('ensure_pair_archery');
+      const latest = await client.rpc('ensure_pair_archery');
       if (!latest.error) applyArcheryRow(latest.data);
       return;
     }
@@ -547,10 +544,11 @@ export default function ArcheryGame() {
   }, [applyArcheryRow, snapshotFromSim]);
 
   useEffect(() => {
-    const db = supabase;
-    if (!db) return;
+    const maybeClient = supabase;
+    if (!maybeClient) return;
+    const client: NonNullable<typeof maybeClient> = maybeClient;
     let alive = true;
-    const channel = db.channel('twoofus-archery-updates', { config: { private: true } })
+    const channel = client.channel('twoofus-archery-updates', { config: { private: true } })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'pair_archery', filter: 'id=eq.true' }, (payload) => {
         if (alive) applyArcheryRow(payload.new);
       })
@@ -558,8 +556,8 @@ export default function ArcheryGame() {
 
     async function load() {
       const [{ data: row, error }, { data: role }] = await Promise.all([
-        db.rpc('ensure_pair_archery'),
-        db.rpc('get_my_player'),
+        client.rpc('ensure_pair_archery'),
+        client.rpc('get_my_player'),
       ]);
       if (!alive) return;
       if (role === 'him' || role === 'her') {
@@ -576,7 +574,7 @@ export default function ArcheryGame() {
         const s = simRef.current;
         s.activePlayer = Math.random() < 0.5 ? 0 : 1;
         s.phase = 'AIMING';
-        const { data: initialized, error: initError } = await db.rpc('initialize_pair_archery', { p_state: snapshotFromSim() as unknown as Json });
+        const { data: initialized, error: initError } = await client.rpc('initialize_pair_archery', { p_state: snapshotFromSim() as unknown as Json });
         if (!alive) return;
         if (initError) { setSyncNotice('Couldn’t start the shared duel. Refresh to try again.'); return; }
         applyArcheryRow(initialized);
@@ -589,7 +587,7 @@ export default function ArcheryGame() {
       applyArcheryRow(row);
     }
     void load();
-    return () => { alive = false; void db.removeChannel(channel); };
+    return () => { alive = false; void client.removeChannel(channel); };
   }, [applyArcheryRow, snapshotFromSim]);
 
   const toggleMute = () => {
@@ -698,21 +696,11 @@ export default function ArcheryGame() {
           const skippedName = s.players[nextCandidate].name;
           const shooterName = s.players[s.activePlayer].name;
           setStatusMsg(`${skippedName} is lovestruck and skips a turn! ${shooterName} shoots again.`);
-          setTurnBanner({
-            key: Date.now(),
-            text: `${skippedName} skipped! ${shooterName}'s turn`,
-            color: s.activePlayer === 0 ? 'red' : 'blue',
-          });
         } else {
           s.activePlayer = nextCandidate;
           s.phase = 'AIMING';
           const currName = s.players[s.activePlayer].name;
           setStatusMsg(`${currName}'s turn`);
-          setTurnBanner({
-            key: Date.now(),
-            text: `${currName}'s turn`,
-            color: s.activePlayer === 0 ? 'red' : 'blue',
-          });
         }
         syncUiFromSim();
         if (myRoleRef.current === actor) void persistArcheryState(actor);
@@ -743,19 +731,16 @@ export default function ArcheryGame() {
 
     setWinner(null);
     setStatusMsg('New duel! Drag anywhere on the arena to aim and release to shoot.');
-    setTurnBanner({
-      key: Date.now(),
-      text: `${s.players[s.activePlayer].name}'s turn`,
-      color: s.activePlayer === 0 ? 'red' : 'blue',
-    });
     syncUiFromSim();
-    if (supabase) {
+    const maybeClient = supabase;
+    if (maybeClient) {
+      const client: NonNullable<typeof maybeClient> = maybeClient;
       setSyncReady(false);
       setSyncNotice('Starting a new shared duel…');
-      void supabase.rpc('reset_pair_archery', { p_state: snapshotFromSim() as unknown as Json }).then(async ({ data, error }) => {
+      void client.rpc('reset_pair_archery', { p_state: snapshotFromSim() as unknown as Json }).then(async ({ data, error }) => {
         if (error) {
           setSyncNotice('Couldn’t restart the shared duel. Reloading the current game…');
-          const latest = await supabase.rpc('ensure_pair_archery');
+          const latest = await client.rpc('ensure_pair_archery');
           if (!latest.error) applyArcheryRow(latest.data);
           else setSyncReady(true);
         } else applyArcheryRow(data);

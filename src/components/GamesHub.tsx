@@ -46,10 +46,11 @@ function Bingo({ fullscreen, onToggleFullscreen }: { fullscreen: boolean; onTogg
   const priorResult = useRef("");
 
   useEffect(() => {
-    const db = supabase;
-    if (!db) return;
+    const maybeClient = supabase;
+    if (!maybeClient) return;
+    const client: NonNullable<typeof maybeClient> = maybeClient;
     let alive = true;
-    const channel = db.channel("twoofus-bingo-updates", { config: { private: true } })
+    const channel = client.channel("twoofus-bingo-updates", { config: { private: true } })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "pair_bingo", filter: "id=eq.true" }, (payload) => {
         const next = parseBingoRow(payload.new);
         if (next) setGame(next);
@@ -58,8 +59,8 @@ function Bingo({ fullscreen, onToggleFullscreen }: { fullscreen: boolean; onTogg
 
     async function load() {
       const [{ data: row, error }, { data: role }] = await Promise.all([
-        db.rpc("ensure_pair_bingo"),
-        db.rpc("get_my_player"),
+        client.rpc("ensure_pair_bingo"),
+        client.rpc("get_my_player"),
       ]);
       if (!alive) return;
       const next = !error ? parseBingoRow(row) : null;
@@ -72,7 +73,7 @@ function Bingo({ fullscreen, onToggleFullscreen }: { fullscreen: boolean; onTogg
       setPlayer(role === "him" || role === "her" ? role : null);
     }
     void load();
-    return () => { alive = false; void db.removeChannel(channel); };
+    return () => { alive = false; void client.removeChannel(channel); };
   }, []);
 
   useEffect(() => {
@@ -85,11 +86,13 @@ function Bingo({ fullscreen, onToggleFullscreen }: { fullscreen: boolean; onTogg
   }, [game]);
 
   async function pick(index: number) {
-    if (!supabase || !game || !player || busy || game.status !== "playing" || game.turn !== player) return;
+    const maybeDb = supabase;
+    if (!maybeDb || !game || !player || busy || game.status !== "playing" || game.turn !== player) return;
+    const db: NonNullable<typeof maybeDb> = maybeDb;
     if (game.marks.him.includes(index) || game.marks.her.includes(index)) return;
     setBusy(true);
     setNotice("");
-    const { data, error } = await supabase.rpc("make_pair_bingo_pick", { p_cell_index: index });
+    const { data, error } = await db.rpc("make_pair_bingo_pick", { p_cell_index: index });
     if (error) setNotice(error.message.includes("turn") ? "It’s your person’s turn." : "That square couldn’t be marked. Please try again.");
     else {
       const next = parseBingoRow(data);
@@ -99,10 +102,12 @@ function Bingo({ fullscreen, onToggleFullscreen }: { fullscreen: boolean; onTogg
   }
 
   async function reset() {
-    if (!supabase || busy) return;
+    const maybeDb = supabase;
+    if (!maybeDb || busy) return;
+    const db: NonNullable<typeof maybeDb> = maybeDb;
     setBusy(true);
     setNotice("");
-    const { data, error } = await supabase.rpc("reset_pair_bingo");
+    const { data, error } = await db.rpc("reset_pair_bingo");
     if (error) setNotice("Couldn’t start a new round. Please try again.");
     else {
       const next = parseBingoRow(data);
