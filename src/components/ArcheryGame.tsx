@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Maximize2, Minimize2, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import type { Json, Player } from '../types';
 
 // Logical canvas dimensions
@@ -63,6 +64,18 @@ interface StuckArrow {
   y: number;
   angle: number;
   isCupid: boolean;
+}
+
+interface RemoteArrowFrame {
+  shotId: string;
+  shooter: 0 | 1;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  isCupid: boolean;
+  receivedAt: number;
 }
 
 interface SharedArcheryState {
@@ -434,6 +447,12 @@ export default function ArcheryGame() {
   const turnTimerRef = useRef<number | null>(null);
   const myRoleRef = useRef<Player | null>(null);
   const latestRevisionRef = useRef(0);
+  const archeryChannelRef = useRef<RealtimeChannel | null>(null);
+  const realtimeConnectedRef = useRef(false);
+  const remoteArrowRef = useRef<RemoteArrowFrame | null>(null);
+  const activeShotIdRef = useRef<string | null>(null);
+  const shotSequenceRef = useRef(0);
+  const lastArrowBroadcastAtRef = useRef(0);
 
   // Mutable simulation state for smooth 60fps canvas loop without React re-render churn
   const simRef = useRef({
@@ -516,6 +535,8 @@ export default function ArcheryGame() {
     s.obstacles = parsed.state.obstacles;
     s.stuckArrows = parsed.state.stuckArrows;
     s.activeArrow = null;
+    remoteArrowRef.current = null;
+    activeShotIdRef.current = null;
     s.drag = { active: false, pointerId: null, startX: 0, startY: 0, currX: 0, currY: 0 };
     syncUiFromSim();
     const champ = parsed.state.phase === 'GAME_OVER' ? parsed.state.players.find((player) => player.hp > 0) ?? null : null;
@@ -524,6 +545,12 @@ export default function ArcheryGame() {
     setSyncReady(true);
     setSyncNotice('Duel synced across both devices');
   }, [syncUiFromSim]);
+
+  const broadcastArrowEvent = useCallback((event: 'arrow-flight' | 'arrow-resolved', payload: Record<string, unknown>) => {
+    const channel = archeryChannelRef.current;
+    if (!channel || !realtimeConnectedRef.current) return;
+    void channel.send({ type: 'broadcast', event, payload });
+  }, []);
 
   const persistArcheryState = useCallback(async (actor: Player) => {
     const maybeClient = supabase;
@@ -552,7 +579,33 @@ export default function ArcheryGame() {
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'pair_archery', filter: 'id=eq.true' }, (payload) => {
         if (alive) applyArcheryRow(payload.new);
       })
-      .subscribe();
+      .on('broadcast', { event: 'arrow-flight' }, ({ payload }) => {
+        if (!alive || !payload || typeof payload !== 'object') return;
+        const frame = payload as Record<string, unknown>;
+        const shooter = frame.shooter;
+        if ((shooter !== 0 && shooter !== 1) || myRoleRef.current === (shooter === 0 ? 'him' : 'her')) return;
+        if (typeof frame.shotId !== 'string' || typeof frame.x !== 'number' || typeof frame.y !== 'number' || typeof frame.vx !== 'number' || typeof frame.vy !== 'number' || typeof frame.angle !== 'number') return;
+        remoteArrowRef.current = {
+          shotId: frame.shotId,
+          shooter,
+          x: frame.x,
+          y: frame.y,
+          vx: frame.vx,
+          vy: frame.vy,
+          angle: frame.angle,
+          isCupid: frame.isCupid === true,
+          receivedAt: performance.now(),
+        };
+      })
+      .on('broadcast', { event: 'arrow-resolved' }, ({ payload }) => {
+        if (!alive || !payload || typeof payload !== 'object') return;
+        const shotId = (payload as Record<string, unknown>).shotId;
+        if (typeof shotId === 'string' && remoteArrowRef.current?.shotId === shotId) remoteArrowRef.current = null;
+      })
+      .subscribe((status) => {
+        realtimeConnectedRef.current = status === 'SUBSCRIBED';
+      });
+    archeryChannelRef.current = channel;
 
     async function load() {
       const [{ data: row, error }, { data: role }] = await Promise.all([
@@ -587,7 +640,7 @@ export default function ArcheryGame() {
       applyArcheryRow(row);
     }
     void load();
-    return () => { alive = false; void client.removeChannel(channel); };
+    return () => { alive = false; realtimeConnectedRef.current = false; archeryChannelRef.current = null; remoteArrowRef.current = null; void client.removeChannel(channel); };
   }, [applyArcheryRow, snapshotFromSim]);
 
   const toggleMute = () => {
@@ -722,6 +775,8 @@ export default function ArcheryGame() {
     s.cupidArmed = false;
     s.obstacles = generateObstacles();
     s.activeArrow = null;
+    remoteArrowRef.current = null;
+    activeShotIdRef.current = null;
     s.stuckArrows = [];
     s.particles = [];
     s.floatingTexts = [];
@@ -838,6 +893,10 @@ export default function ArcheryGame() {
       shooter: s.activePlayer,
       heartSpawnAccum: 0,
     };
+    const shotId = `${Date.now()}-${s.activePlayer}-${++shotSequenceRef.current}`;
+    activeShotIdRef.current = shotId;
+    lastArrowBroadcastAtRef.current = 0;
+    broadcastArrowEvent('arrow-flight', { shotId, ...s.activeArrow });
     s.phase = 'FLYING';
     soundRef.current.playShoot(isCupid);
     setStatusMsg(isCupid ? `${shooter.name} fired a Cupid arrow! 💘` : `${shooter.name} loosed an arrow!`);
@@ -916,9 +975,22 @@ export default function ArcheryGame() {
         }
       }
 
-      // Active arrow sub-stepped flight physics
+      // Active arrow sub-stepped flight physics. Broadcast positions so the other
+      // device can render the same projectile without running a second damage simulation.
       if (s.phase === 'FLYING' && s.activeArrow) {
         const arrow = s.activeArrow;
+        const shooterRole: Player = arrow.shooter === 0 ? 'him' : 'her';
+        const now = performance.now();
+        if (myRoleRef.current === shooterRole && now - lastArrowBroadcastAtRef.current >= 55) {
+          const shotId = activeShotIdRef.current;
+          if (shotId) broadcastArrowEvent('arrow-flight', { shotId, shooter: arrow.shooter, x: arrow.x, y: arrow.y, vx: arrow.vx, vy: arrow.vy, angle: arrow.angle, isCupid: arrow.isCupid });
+          lastArrowBroadcastAtRef.current = now;
+        }
+        const finishArrowBroadcast = () => {
+          const shotId = activeShotIdRef.current;
+          if (shotId && myRoleRef.current === shooterRole) broadcastArrowEvent('arrow-resolved', { shotId });
+          activeShotIdRef.current = null;
+        };
         const opponentIdx: 0 | 1 = arrow.shooter === 0 ? 1 : 0;
         const opponent = s.players[opponentIdx];
         const oppHb = getArcherHitboxes(opponent.x);
@@ -970,6 +1042,7 @@ export default function ArcheryGame() {
 
           if (hitHead || hitBody) {
             resolved = true;
+            finishArrowBroadcast();
             s.activeArrow = null;
 
             if (arrow.isCupid) {
@@ -1047,6 +1120,7 @@ export default function ArcheryGame() {
           }
           if (hitObs) {
             resolved = true;
+            finishArrowBroadcast();
             s.activeArrow = null;
             s.stuckArrows = [...s.stuckArrows.slice(-11), { x: tipX, y: tipY, angle: arrow.angle, isCupid: arrow.isCupid }];
             soundRef.current.playThud();
@@ -1063,6 +1137,7 @@ export default function ArcheryGame() {
           const terrY = getTerrainY(tipX);
           if (tipX >= 0 && tipX <= LOGICAL_W && tipY >= terrY) {
             resolved = true;
+            finishArrowBroadcast();
             s.activeArrow = null;
             s.stuckArrows = [...s.stuckArrows.slice(-11), { x: tipX, y: terrY, angle: arrow.angle, isCupid: arrow.isCupid }];
             soundRef.current.playThud();
@@ -1077,6 +1152,7 @@ export default function ArcheryGame() {
           // 5. Out of bounds
           if (arrow.x < -50 || arrow.x > LOGICAL_W + 50 || arrow.y > LOGICAL_H + 50) {
             resolved = true;
+            finishArrowBroadcast();
             s.activeArrow = null;
             setStatusMsg('Shot flew out of bounds!');
             s.phase = 'RESOLVING';
@@ -1720,6 +1796,16 @@ export default function ArcheryGame() {
           s.activeArrow.isCupid
         );
       }
+      const remoteArrow = remoteArrowRef.current;
+      if (remoteArrow) {
+        const elapsed = Math.min(0.12, Math.max(0, (performance.now() - remoteArrow.receivedAt) / 1000));
+        const windAccel = s.wind * WIND_ACCEL;
+        const x = remoteArrow.x + remoteArrow.vx * elapsed + 0.5 * windAccel * elapsed * elapsed;
+        const y = remoteArrow.y + remoteArrow.vy * elapsed + 0.5 * GRAVITY * elapsed * elapsed;
+        const vx = remoteArrow.vx + windAccel * elapsed;
+        const vy = remoteArrow.vy + GRAVITY * elapsed;
+        drawArrowGraphic(ctx, x, y, Math.atan2(vy, vx), remoteArrow.isCupid);
+      }
 
       // 12. Subtle slingshot pull handle where user pressed
       if (s.drag.active && s.phase === 'AIMING') {
@@ -1812,7 +1898,7 @@ export default function ArcheryGame() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [advanceTurnAfterDelay, persistArcheryState, syncUiFromSim]);
+  }, [advanceTurnAfterDelay, broadcastArrowEvent, persistArcheryState, syncUiFromSim]);
 
   const activePlayerObj = players[activePlayer];
   const windStrength = Math.abs(wind);
