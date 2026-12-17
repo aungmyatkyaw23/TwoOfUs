@@ -3613,48 +3613,108 @@ body {
     overflow: hidden;
   }
   .archery-immersive .archery-arena {
-    flex: 1 1 0;
-    min-height: 0;
-    aspect-ratio: auto;
-  }
+  flex: 1 1 auto;
+  min-height: 0;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  width: auto;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
 }
 
 @media (max-height: 600px) and (orientation: landscape) {
   .archery-replacement.archery-immersive {
-    padding-block: max(6px, env(safe-area-inset-top))
-      max(6px, env(safe-area-inset-bottom));
+    padding: max(4px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
   }
   .archery-immersive > .archery-shell {
-    gap: 6px;
+    gap: 4px;
   }
   .archery-immersive .archery-header {
-    min-height: 32px;
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 20;
+    min-height: 0;
+    pointer-events: none;
   }
+  .archery-immersive .archery-header > * {
+    pointer-events: auto;
+  }
+  .archery-immersive .archery-title-block,
   .archery-immersive .archery-eyebrow,
   .archery-immersive .archery-help,
   .archery-immersive .archery-status-copy {
     display: none;
   }
-  .archery-immersive .archery-header h1 {
-    font-size: 22px;
+  .archery-immersive .archery-hud {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    z-index: 10;
+    pointer-events: none;
+    gap: 0;
+    justify-content: space-between;
+    display: flex;
   }
   .archery-immersive .archery-player-card {
-    padding: 6px 10px;
+    pointer-events: auto;
+    width: 140px;
+    padding: 4px 8px;
+    background: rgba(255, 255, 255, 0.85);
+    backdrop-filter: blur(4px);
+    border-radius: 12px;
   }
   .archery-immersive .archery-avatar {
-    width: 30px;
-    height: 30px;
-    flex-basis: 30px;
-    font-size: 19px;
+    width: 24px;
+    height: 24px;
+    flex-basis: 24px;
+    font-size: 15px;
+    border-radius: 8px;
+  }
+  .archery-immersive .archery-player-card .font-display.truncate {
+    font-size: 11px;
+  }
+  .archery-immersive .archery-love-count {
+    display: none;
+  }
+  .archery-immersive .archery-hp {
+    font-size: 13px;
   }
   .archery-immersive .archery-health-track {
     height: 4px;
+    margin-top: 2px;
   }
   .archery-immersive .archery-actions {
-    padding: 4px 8px;
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    gap: 8px;
+  }
+  .archery-immersive .archery-actions > div {
+    gap: 6px;
   }
   .archery-immersive .archery-actions button,
   .archery-immersive .archery-restart-button {
     min-height: 32px;
+    padding: 0 10px;
+    font-size: 10px;
+    background: rgba(255, 255, 255, 0.9);
+    backdrop-filter: blur(4px);
+  }
+  .archery-immersive .archery-wind {
+    top: auto;
+    bottom: 48px;
+    right: 8px;
+    background: rgba(255, 255, 255, 0.8);
   }
 }
+
